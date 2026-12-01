@@ -39,57 +39,84 @@ features.save_model(model, spec, "models/sample")
 sazanami では、データベースは分析用の Postgres(home lab)で、ビュー・テーブルの定義は sazanami-batch の `schemas/` にあり、データは毎日の取り込みで入っている。
 
 ## データベースに要るもの
-関数が読むビュー・テーブル。関数はどれも作らないので、使う側が定義してデータを入れておく。どれもビューでもテーブルでもよい。名前は `スキーマ名.ビュー名` の形の文字列で指定し、大文字・小文字を含めてデータベースの名前と一致させる(関数は名前を引用符で囲んで使う)。
+使う側は、関数が読む次の4つをデータベースに作り、データを入れておく。関数はどれも作らない。どれもビューでもテーブルでもよい。ここに書いた列のほかに列があってもよい。
 
-| ビュー・テーブル | 名前 | 読む関数 |
-|---|---|---|
-| 入力のビュー | 特徴量の仕様の `source` に書いた名前(例: `features.entries_v2`) | すべての関数 |
-| ラベルのビュー | 引数 `labels`(既定は `features.labels_v2`) | `load_dataset`・`evaluate` |
-| カテゴリの対応表 | `model.code_categories`・`features.code_categories`・`sandbox.code_categories`(あるもの) | `pin_spec` |
-| レース | `model.races` | `evaluate` |
+| もの | 名前 | 1行の単位 | 読む関数 |
+|---|---|---|---|
+| [入力のビュー](#入力のビュー) | 任意。特徴量の仕様の `source` に書く(例: `features.entries_v2`) | 出走馬 | すべての関数 |
+| [ラベルのビュー](#ラベルのビュー) | 任意。関数の引数 `labels` で渡す(省略すると `features.labels_v2`) | 出走馬 | `load_dataset`・`evaluate` |
+| [カテゴリの対応表](#カテゴリの対応表) | 固定。`model.code_categories`・`features.code_categories`・`sandbox.code_categories` のうち1つ以上(`pin_spec` の引数 `category_sources` で替えられる) | 項目とコードの組 | `pin_spec` |
+| [レース](#レース) | 固定。`model.races` | レース | `evaluate` |
+
+- 名前は `スキーマ名.ビュー名` の文字列。関数は名前を引用符で囲んで使うので、大文字・小文字もデータベースの名前と一致させる
+- sazanami では、4つとも sazanami-batch の `schemas/` に定義がある
 
 ### 入力のビュー
-1行が1頭の出走。
+特徴量を出走馬ごとに1行で返す。`(racekey, umaban)` が一意。
 
-| 列名 | 型(PostgreSQL の場合) | 内容 |
-|---|---|---|
-| `racehorsekey` | `text` | 出走馬のキー |
-| `racekey` | `text` | レースのキー |
-| `race_date` | `date` | 開催日 |
-| `umaban` | 整数(`integer` など) | 馬番(1〜`max_horses`) |
-| 特徴量の列名 | 数値(`integer`・`double precision` など)、`encode: category` の列は `text` | 特徴量の仕様の `groups[].features[].source` に書いた列名 |
+| 列名 | 型(PostgreSQL の場合) | NULL | 内容 |
+|---|---|---|---|
+| `racehorsekey` | `text` | 不可 | 出走馬のキー。ラベルのビューと結ぶ |
+| `racekey` | `text` | 不可 | レースのキー |
+| `race_date` | `date` | 不可 | 開催日。期間・開催日の絞り込みに使う |
+| `umaban` | `integer` | 不可 | 馬番。1〜`max_horses` |
+| 特徴量の列(数値) | `integer`・`double precision` など | 不可 | 仕様の `encode: number` の列 |
+| 特徴量の列(コード) | `text` | 可 | 仕様の `encode: category` の列。NULL と、カテゴリの対応表にないコードは one-hot の最後の列(例外の列)になる |
 
-- 数値の特徴量の列に NULL があると、読み込みで `ValueError` になる。NULL をどう埋めるかはビューで決める
-- `encode: category` の列の NULL と、カテゴリの対応表にないコードは、one-hot の最後の列(例外の列)になる
+```sql
+-- 例: 出走馬のテーブル(entries)から、数値1列と枠番(コード)を出す
+create view features.entries_sample as
+select e.racehorsekey, e.racekey, e.race_date, e.umaban,
+       coalesce(e.idm, 0) as idm,          -- 数値の列はNULLを埋める
+       e.waku::text as wakuban             -- コードの列はtext。列名はカテゴリの対応表のitem
+from model.entries e;
+```
+
+- 馬番が範囲外、同じレースに同じ馬番がある、数値の列に NULL があるときは、読み込みで `ValueError` になる
 - ビューの定義を変えると、そのビューで固定した `FeatureSpec` は使えなくなる([pin_spec](#pin_spec))。特徴量を足すときは、版を上げた新しいビュー(`entries_v3` など)を作る
 
 ### ラベルのビュー
-1行が1頭の確定した成績。
+確定した着順を出走馬ごとに1行で返す。`racehorsekey` が一意。
 
-| 列名 | 型(PostgreSQL の場合) | 内容 |
-|---|---|---|
-| `racehorsekey` | `text` | 出走馬のキー(入力のビューと同じ値) |
-| `finish_order` | 整数(`integer` など) | 着順 |
+| 列名 | 型(PostgreSQL の場合) | NULL | 内容 |
+|---|---|---|---|
+| `racehorsekey` | `text` | 不可 | 出走馬のキー(入力のビューと同じ値) |
+| `finish_order` | `integer` | 可 | 着順。1〜5 のとき正解になる。それ以外・NULL(取消・除外など)はどの着順の正解にもならない |
 
-- 入力のビューの出走馬に、ラベルのビューの行がないと、読み込みで `ValueError` になる
+```sql
+create view features.labels_sample as
+select r.racehorsekey, r.finish_order
+from model.results r;
+```
+
+- 入力のビューの出走馬に、ラベルのビューの行がないと、読み込みで `ValueError` になる(成績がそろっていない日を学習・評価の期間に入れない)
 
 ### カテゴリの対応表
-`encode: category` の列のコードを、one-hot の番号にする対応表。
+`encode: category` の列のコードを、one-hot の番号にする。`(item, code)` が一意。
 
-| 列名 | 型(PostgreSQL の場合) | 内容 |
-|---|---|---|
-| `item` | `text` | 項目名。入力のビューの列名と同じ |
-| `code` | `text` | コード |
-| `category_no` | `integer` | 番号(1から) |
+| 列名 | 型(PostgreSQL の場合) | NULL | 内容 |
+|---|---|---|---|
+| `item` | `text` | 不可 | 項目名。入力のビューのコードの列名と同じ |
+| `code` | `text` | 不可 | コード(入力のビューの値) |
+| `category_no` | `integer` | 不可 | 番号。1から |
 
-- 3つの名前のうち、データベースにあるものを探す。項目名がどれにもないとき、2つ以上にあるときは `pin_spec` で `ValueError` になる
-- 入力のビューの列名が項目名と違うときは、ビューで別名を付ける(例: `waku as wakuban`)
+```sql
+create view model.code_categories as
+select 'wakuban'::text as item, n::text as code, n as category_no
+from generate_series(1, 8) n;
+```
+
+- 3つの名前のうち、データベースにあるものを探す。項目名がどれにもないとき、2つ以上にあるときは、`pin_spec` で `ValueError` になる
 
 ### レース
-| 列名 | 型(PostgreSQL の場合) | 内容 |
-|---|---|---|
-| `race_date` | `date` | 開催日 |
-| `year_complete` | `boolean` | その年の成績がそろって締めたら真 |
+締めた年(成績がそろい、学習・評価に使ってよい年)を判定する。レースごとに1行。
+
+| 列名 | 型(PostgreSQL の場合) | NULL | 内容 |
+|---|---|---|---|
+| `race_date` | `date` | 不可 | 開催日 |
+| `year_complete` | `boolean` | 不可 | その年を締めていれば真 |
+
+- `evaluate` は、評価期間のレースに `year_complete` が偽のものがあれば `ValueError` になる
 
 ## 特徴量の仕様の YAML ファイル
 どのビューのどの列を、どう変換して入力にするかを書く YAML ファイル。`load_feature_spec(path)` で読むと `FeatureSpec` になる。
