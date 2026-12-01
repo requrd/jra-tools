@@ -5,8 +5,8 @@ sazanami-ai のデータ分析基盤で、学習・推論とビューの反映�
 
 | 機能 | 内容 | 使うところ | ドキュメント |
 |---|---|---|---|
-| 学習の入力とモデルのフォルダ | 仕様の YAML を固定し、分析用の Postgres のビューを読んで学習・評価・推論の入力(テンソル)を作る。学習したモデルを、推論できる形のフォルダに保存・読み込みする | Jupyter・sazanami-batch | [仕様](https://github.com/requrd/jra-tools/blob/master/docs/specification.md) の 1.〜7. |
-| ビューの反映 | ビューの定義のフォルダを読み、分析用の Postgres に反映する | sazanami-batch・Jupyter | [仕様](https://github.com/requrd/jra-tools/blob/master/docs/specification.md#8-ビューの定義のフォルダと反映) の 8. |
+| 学習の入力とモデルのフォルダ | 仕様の YAML を固定し、分析用の Postgres のビューを読んで学習・評価・推論の入力(テンソル)を作る。学習したモデルを、推論できる形のフォルダに保存・読み込みする | Jupyter・sazanami-batch | [docs/features.md](https://github.com/requrd/jra-tools/blob/master/docs/features.md) |
+| ビューの反映 | ビューの定義のフォルダを読み、分析用の Postgres に反映する | sazanami-batch・Jupyter | [docs/views.md](https://github.com/requrd/jra-tools/blob/master/docs/views.md) |
 | JRDB の取り込みの補助 | 開催日程(Yahoo競馬)の照合、DB に足りない開催日、開催データの読み込み | sazanami-batch | API リファレンス |
 
 データ分析基盤の全体の構成(どのリポジトリが何を担うか、データがどう流れるか)は、home-k3s-observability の [`workloads/sazanami-db/README.md`](https://github.com/requrd/home-k3s-observability/blob/main/workloads/sazanami-db/README.md) を参照。使う側の手順は、学習・評価・本採用が jupyter の [`docs/training.md`](https://github.com/One-Stone/jupyter/blob/master/docs/training.md)、推論とビューの反映のコマンドが sazanami-batch の [`docs/commands.md`](https://github.com/One-Stone/sazanami-batch/blob/master/docs/commands.md) にある。
@@ -17,7 +17,7 @@ jra-tools が持たないものと、それを持つ場所は次のとおり。
 |---|---|
 | ビューの定義(SQL) | sazanami-batch の `schemas/`(model・features など)、jupyter の `schemas/`(sandbox) |
 | JRDB のコードの値と意味 | 分析用の Postgres の seeds と `code_categories`(定義は sazanami-batch) |
-| モデルの構造と学習の手順 | jupyter の `model_creator.py` とノートブック。jra-tools は[モデルの仕様](https://github.com/requrd/jra-tools/blob/master/docs/specification.md#5-モデルの仕様)(入力の形・出力の数と順・出力の名前)を求める |
+| モデルの構造と学習の手順 | jupyter の `model_creator.py` とノートブック。jra-tools は[モデルの仕様](https://github.com/requrd/jra-tools/blob/master/docs/features.md#モデルの仕様)(入力の形・出力の数と順・出力の名前)を求める |
 | モデルを推論に読み込むこと | sazanami-batch(`TFSMLayer`) |
 | DB に書くこと | 推論の結果は sazanami-batch、試作の記録は jupyter の `lab.py` |
 | 買い方・回収率の集計 | 使う側のビュー |
@@ -28,7 +28,7 @@ jra-tools が持たないものと、それを持つ場所は次のとおり。
 | `src/jra_tools/machine_learning/` | 学習の入力とモデルのフォルダ([実装の構成](#実装の構成)) |
 | `src/jra_tools/views/` | ビューの反映 |
 | `src/jra_tools/database/` | JRDB の取り込みの補助(`jra_tools` 直下から import する) |
-| `docs/` | 仕様 |
+| `docs/` | 仕組みの仕様(`features.md`・`views.md`) |
 | `tests/` | テスト。Postgres を使う結合テストを含む([テストの実行](#テストの実行)) |
 | `.devcontainer/` | 開発環境 |
 | `.github/workflows/ci.yml` | CI のテスト |
