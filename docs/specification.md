@@ -1,12 +1,12 @@
 # 仕様
-jra-toolsが受け取るもの・作るものが満たす約束。全体の流れは[architecture.md](architecture.md)、関数ごとの引数・戻り値はAPIリファレンス(READMEの「APIリファレンス」)にある。手順(どこで学習し、どこに置くか)は使う側のREADME(Jupyter: One-Stone/jupyter、推論: sazanami-batch)にある。
+jra-toolsが受け取るもの・作るものの仕様。jra-toolsの機能と実装の構成は[README](../README.md)、関数ごとの引数・戻り値はAPIリファレンス(READMEの「API リファレンス」)を参照。使う側の手順は、学習・評価・本採用がjupyterの[`docs/training.md`](https://github.com/One-Stone/jupyter/blob/master/docs/training.md)、推論とビューの反映のコマンドがsazanami-batchの[`docs/commands.md`](https://github.com/One-Stone/sazanami-batch/blob/master/docs/commands.md)にある。
 
 ## 目次
 1. [特徴量の仕様](#1-特徴量の仕様)
 2. [ビューの列](#2-ビューの列)
 3. [テンソル](#3-テンソル)
 4. [カテゴリ](#4-カテゴリ)
-5. [モデルの約束](#5-モデルの約束)
+5. [モデルの仕様](#5-モデルの仕様)
 6. [モデルのフォルダ](#6-モデルのフォルダ)
 7. [ビューのハッシュと読み直しの節約](#7-ビューのハッシュと読み直しの節約)
 8. [ビューの定義のフォルダと反映](#8-ビューの定義のフォルダと反映)
@@ -48,7 +48,7 @@ groups:
 | `groups[].features[].categories` | 固定(`pin_spec`) | コード→番号の控え([4. カテゴリ](#4-カテゴリ)) |
 | `view_digest` | 固定(`pin_spec`) | `source`の定義のハッシュ([7.](#7-ビューのハッシュと読み直しの節約)) |
 | `train_from`・`train_to` | 使う人 | 学習期間。推論する日が学習期間に入っていないかを、使う側が確かめるためのもの |
-| `output_names` | 保存(`save_model`) | モデルの出力の名前(1着→5着の順。[5.](#5-モデルの約束)) |
+| `output_names` | 保存(`save_model`) | モデルの出力の名前(1着→5着の順。[5.](#5-モデルの仕様)) |
 
 ### 固定
 - 入力を作る(読む・保存する・推論する)には、仕様が固定されていること(`view_digest`とすべての`categories`がある)。なければ止まる
@@ -85,10 +85,10 @@ groups:
 - JRDBの項目名(`wakuban`など)はmodelが使う。まとめ方を替えるときは別の項目名(例: `waku_group`)を付ける。ビューの列の名前が項目名と違うときは、ビューで別名を付ける(例: `waku as wakuban`)
 - one-hotは(番号の数 + 1)列。最後の列は例外の列で、控えにないコード(学習のあとに増えたものなど)とNULLが入る。例: 枠は8 + 1 = 9次元
 
-## 5. モデルの約束
+## 5. モデルの仕様
 jra-toolsはモデルを作らない。使う側が作ったモデルを、保存・評価・推論のときに受け取る。モデルは次を満たすこと。
 
-| 項目 | 約束 |
+| 項目 | 仕様 |
 |---|---|
 | 入力 | 1つ。形は`(None, max_horses, 次元)`(仕様の`max_horses`・`size`と同じ) |
 | 出力 | 5つ。順に1着・2着・3着・4着・5着の確率で、それぞれ`(None, max_horses)`。各レースの馬番の位置(max_horses個)で合計1(softmax) |
@@ -128,7 +128,7 @@ model.fit(dataset.x, dataset.labels)
 - `serving_default`のシグネチャが、入力1つ(`(None, max_horses, 次元)`)を受け取り、「出力の名前→確率(`(None, max_horses)`)」の辞書を返す
 - `feature_spec.yaml`の`output_names`は、その辞書のキーを1着→5着の順に並べたもの
 - 書くとき(`save_model`)・読むとき(`load_model_feature_spec`)に、仕様が固定されていること、仕様とモデルの入力の形、`output_names`とモデルの出力の名前を照合し、合わなければ止まる(書くときは何も書かない)
-- Keras 3の`model.export`で書いたフォルダは、出力の名前が`output_0`…になり約束を満たさない。`save_model`は出力を名前で返すように書く
+- Keras 3の`model.export`で書いたフォルダは、出力の名前が`output_0`…になり5.の仕様に合わない。`save_model`は出力を名前で返すように書く
 - jra-toolsはモデル本体を読み込まない。推論に使うモデルは使う側が読む(sazanami-batchは`keras.layers.TFSMLayer(model_dir, call_endpoint="serving_default")`)。評価には、フォルダではなくcompileしたKerasのモデルを渡す
 
 ## 7. ビューのハッシュと読み直しの節約
@@ -168,7 +168,9 @@ sandboxの試作は`schemas: [sandbox]`で、ビューだけを書く。
 - `meta.view_version`は作らない(なければ止まる。作るのはsazanami-batch)。スキーマは消さない(なければ作る)。同じスキーマの表・マテリアライズドビュー・拡張機能のものには触らない
 - まず今のビュー・関数をその場で置き換える(`CREATE OR REPLACE`)。ほかのスキーマの、これらに依存するビュー(sandboxの試作など)は残る。定義から外したビュー・関数だけを消す
   - ビューは、列が同じか末尾に足すだけなら置き換えられる。関数は`create or replace function`で書く
-- 置き換えられないとき(列を消す・改名する・型を変える、関数の戻り値の型を変えるなど)は、`schemas`のスキーマのビューと関数をすべて消して作り直す。依存するほかのスキーマのビューも消え、その名前を警告のログに残す
+- 置き換えられないとき(列を消す・改名する・型を変える、関数の戻り値の型を変えるなど)は、`schemas`のスキーマのビューと関数をすべて消して作り直す。依存するほかのスキーマのビュー(sandboxの試作など)は、反映するロールの権限で次のように分かれる
+  - そのスキーマの使用権と持ち主の権限があるロール(テストのPostgresの持ち主など)では、一緒に消え、その名前を警告のログに残す
+  - ないロールでは、`permission denied for schema <スキーマ>`で止まり、全体が戻る。分析用のPostgresでは、sazanami-batchのロールがsandboxを読めないので、sandboxのビューが依存していると`apply-model-features-views`が止まる。sandboxの持ち主(Jupyterの`sazanami_lab`)が、依存するビューを先に消してから反映する
 - 関数はCASCADEで消さない。表の列の既定値などが関数を使っていれば止まる(全体が戻る)
 - 定義とstagingの列が合わなければPostgresがエラーにし、全体が戻る(今のビューと記録が残る)
 
