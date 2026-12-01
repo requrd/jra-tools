@@ -17,7 +17,7 @@ jra-tools が持たないものと、それを持つ場所は次のとおり。
 |---|---|
 | ビューの定義(SQL) | sazanami-batch の `schemas/`(model・features など)、jupyter の `schemas/`(sandbox) |
 | JRDB のコードの値と意味 | 分析用の Postgres の seeds と `code_categories`(定義は sazanami-batch) |
-| モデルの構造と学習の手順 | jupyter の `model_creator.py` とノートブック。jra-tools は[モデルの約束](https://github.com/requrd/jra-tools/blob/master/docs/specification.md#5-モデルの約束)(入力の形・出力の数と順・出力の名前)を求める |
+| モデルの構造と学習の手順 | jupyter の `model_creator.py` とノートブック。jra-tools は[モデルの条件](https://github.com/requrd/jra-tools/blob/master/docs/specification.md#5-モデルの条件)(入力の形・出力の数と順・出力の名前)を求める |
 | モデルを推論に読み込むこと | sazanami-batch(`TFSMLayer`) |
 | DB に書くこと | 推論の結果は sazanami-batch、試作の記録は jupyter の `lab.py` |
 | 買い方・回収率の集計 | 使う側のビュー |
@@ -41,7 +41,7 @@ jra-tools が持たないものと、それを持つ場所は次のとおり。
 | 置き場所 | 役割 | 中身 |
 |---|---|---|
 | `features.py`(層の外) | 入口。使う側はここを使う | 接続・ファイル(infrastructure)を作り、読み手・置き場(interface_adapter)に渡し、手続き(usecase)を呼ぶ。組み立てに徹する |
-| `entity/` | 決まり | 仕様(`feature_spec.py`)、カテゴリの決まり(`category.py`)、データセットの形(`dataset.py`)、入力・ラベルの列の約束(`input_view.py`)、期間(`period.py`)、馬券の組み合わせの番号 `Labelref`(`labelutil.py`) |
+| `entity/` | 決まり | 仕様(`feature_spec.py`)、カテゴリの決まり(`category.py`)、データセットの形(`dataset.py`)、入力・ラベルの列の定義(`input_view.py`)、期間(`period.py`)、馬券の組み合わせの番号 `Labelref`(`labelutil.py`) |
 | `usecase/` | 手続きと、外とのつなぎ目 | 仕様の固定・読む・推論・評価(`view_dataset.py`)、テンソルへの組み立て(`frame_dataset.py`)、モデルのフォルダの読み書き(`model_spec.py`) |
 | `interface_adapter/` | 外の形との変換 | Postgres の SQL(`view_gateway.py`)、表⇔Parquet(`frame_format.py`・`frame_store.py`)、仕様⇔YAML の辞書(`spec_format.py`) |
 | `infrastructure/` | 外そのもの | 接続・トランザクション(`sql_session.py`)、ファイル(`files.py`)、SavedModel のフォルダ(`saved_model.py`) |

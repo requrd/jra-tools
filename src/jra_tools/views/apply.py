@@ -7,13 +7,15 @@
 置いた、これに依存するビューは残る。定義から外したビュー・関数だけを消す。
 置き換えられないとき(列を消す・型を変える、関数の戻り値の型を変える、関数をCREATE OR REPLACEで
 書いていないなど)は、管理するスキーマのビューと関数をすべて消して作り直す。このとき消える、
-ほかのスキーマのビューは名前をログに残す。
+ほかのスキーマのビューは名前をログに残す。反映するロールがそのスキーマの使用権を持たなければ、
+名前を引くところでPostgresがエラーにし、全体が戻る。
 スキーマは消さない。同じスキーマに置いた表(推論の結果など)には触らない。
 定義とstagingの列が合わなければCREATE VIEWでPostgresがエラーにし、全体が戻る(今のビューが残る)。
 
 ハッシュを記録する表meta.view_versionは作らない。表を作るコマンド
 (sazanami-batchのapply-model-and-meta-tables)が作り、ここは読み書きだけをする。
-表の名前と列(digest・applied_at・label)は、そのコマンドとの約束。
+表の名前と列(digest・applied_at・label)は、そのコマンドが作る表の定義(sazanami-batchの
+schemas/meta/tables/view_version.sql)に合わせる。
 
 replace_viewsは、ハッシュを記録せずに毎回同じ手順で反映する(meta.view_versionを読めない試作のsandbox向け)。
 """
