@@ -5,9 +5,11 @@ sazanami-ai のデータ分析基盤で、学習・推論とビューの反映�
 
 | 機能 | 内容 | 使うところ | ドキュメント |
 |---|---|---|---|
-| 学習の入力とモデルの保存 | データベースのビューから学習・評価・推論の入力を作り、学習したモデルを、学習結果(ビューの定義・学習期間)と一緒にディレクトリに保存する | Jupyter・sazanami-batch | [docs/features.md](https://github.com/requrd/jra-tools/blob/master/docs/features.md) |
 | ビューの反映 | ビューの定義のディレクトリを読み、データベースに反映する | sazanami-batch・Jupyter | [docs/views.md](https://github.com/requrd/jra-tools/blob/master/docs/views.md) |
+| 学習の入力とモデルの保存 | 反映した features のビューから学習・評価・推論の入力を作り、学習したモデルを、学習結果(ビューの定義・学習期間)と一緒にディレクトリに保存する | Jupyter・sazanami-batch | [docs/features.md](https://github.com/requrd/jra-tools/blob/master/docs/features.md) |
 | JRDB の取り込みの補助 | 開催日程(Yahoo競馬)の照合、データベースに足りない開催日、開催データの読み込み | sazanami-batch | API リファレンス |
+
+学習の入力を作る関数は、ビューの反映で作ったビュー(model・features)を読む。使う順は、ビューの反映 → 学習の入力とモデルの保存。
 
 データ分析基盤の全体の構成(どのリポジトリが何を担うか、データがどう流れるか)は、home-k3s-observability の [`workloads/sazanami-db/README.md`](https://github.com/requrd/home-k3s-observability/blob/main/workloads/sazanami-db/README.md) を参照。使う側の手順は、学習・評価・本採用が jupyter の [`docs/training.md`](https://github.com/One-Stone/jupyter/blob/master/docs/training.md)、推論とビューの反映のコマンドが sazanami-batch の [`docs/commands.md`](https://github.com/One-Stone/sazanami-batch/blob/master/docs/commands.md) にある。
 
@@ -72,6 +74,8 @@ usecase は外のものを次の Protocol として扱う。テストではこ�
 
 ## 開発環境
 ### インストール
+Python 3.13 以上に入れる。
+
 ```
 pip install "jra-tools[postgres]"   # 分析用のPostgresから読むとき(ドライバのpsycopgも入る)
 pip install jra-tools               # JRDBの取り込みの補助を使うとき
