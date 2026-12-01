@@ -158,16 +158,25 @@ groups:
 | `output_names` | 文字列のリスト(5つ) | `save_model` | モデルの出力の名前(1着→5着の順) |
 
 ## モデル
-使う側は、次の仕様を満たす Keras のモデル(`keras.Model`)を実装する。中の層の構造は自由。jra-tools はモデルを作らず、使う側から受け取ったモデルを保存・評価・推論に使う。
+使う側は Keras でモデルを実装し、`save_model`・`evaluate`・`predict_finish_probabilities` に渡す。中の層の構造は自由。関数がモデルに求めるのは、次の入力・出力と、属性・メソッド。`keras.Input` と `keras.Model` で入力・出力をこのとおりに作り、compile すれば、すべて満たす。
 
-### 満たす仕様
-| 項目 | 仕様 | 実装のしかた |
-|---|---|---|
-| 入力 | 1つ。形は `(None, max_horses, 次元)`、dtype は `float32` | `keras.Input(shape=(spec.max_horses, spec.size))`。`spec` は `pin_spec` で固定した `FeatureSpec` |
-| 出力 | 5つのリスト。順に1着・2着・3着・4着・5着。それぞれ形は `(None, max_horses)` で、各レースの馬番の位置の確率(合計1) | 出力ごとに最後の層を `softmax` にし、`keras.Model(inputs, [1着, 2着, 3着, 4着, 5着])` の順に渡す |
-| 出力の名前 | 5つとも違う名前 | 最後の層に `name` を付ける(付けなければ Keras が `activation_4` などを付ける)。`model.output_names` がこの名前になり、`save_model` が `feature_spec.yaml` の `output_names` に書き込む。推論はこの名前で出力を引く |
-| 学習 | `TableDataset.labels`(1着→5着の順の5つ)を正解にする | `model.fit(dataset.x, dataset.labels)`。損失は出力ごとに指定する(例: `categorical_crossentropy`) |
-| compile | `evaluate` に渡すモデルは compile 済み。指標は出力ごとに指定する | `model.compile(loss=..., optimizer=..., metrics=["accuracy"] * 5)` |
+### 入力と出力
+| | 型 | 形 | 内容 |
+|---|---|---|---|
+| 入力(1つ) | `float32` のテンソル | `(None, max_horses, size)` | `TableDataset.x`。`max_horses`・`size` は固定した `FeatureSpec` の属性 |
+| 出力(5つのリスト) | `float32` のテンソル | 各 `(None, max_horses)` | 順に1着・2着・3着・4着・5着の確率。各レースの馬番の位置で合計1(softmax)。学習の正解は `TableDataset.labels`(同じ順の5つ) |
+
+### 属性・メソッド
+| 名前 | 型 | 使う関数 | 値 |
+|---|---|---|---|
+| `input_shape` | `tuple[None, int, int]` | `save_model` | `(None, max_horses, size)`。`FeatureSpec` と照合する |
+| `output_names` | `Sequence[str]`(5つ) | `save_model` | 出力の名前。5つとも違う名前で、1着→5着の順。`feature_spec.yaml` の `output_names` に書き込まれ、推論はこの名前で出力を引く |
+| `__call__(x, training=False)` | `list[テンソル]`(5つ) | `save_model` | SavedModel を書くときに呼ぶ |
+| `predict(x: numpy.ndarray, verbose=0)` | `dict[str, numpy.ndarray]` または `list[numpy.ndarray]` | `evaluate`・`predict_finish_probabilities` | 出力の名前→確率の辞書か、出力の順のリスト。各 `(レース数, max_horses)` |
+| `evaluate(x, y: list[numpy.ndarray], verbose=0, return_dict=True)` | `dict[str, float]` | `evaluate` | compile 済みであること。キーは `<出力の名前>_<指標>`(例: `finish_1_loss`・`finish_1_accuracy`)と、合計の `loss` |
+
+- `keras.Model` は5つすべてを持つ。出力の名前は、出力の最後の層の `name`(付けなければ Keras が `activation_4` などを付ける)
+- 保存したディレクトリから読んだモデルは、`keras.Sequential([keras.layers.TFSMLayer(model_dir, call_endpoint="serving_default")])` で包むと `predict`(辞書を返す)を持つ。`predict_finish_probabilities` に渡せる。`evaluate` には渡せない(compile していない)
 
 ### 実装例
 ```python
@@ -192,13 +201,6 @@ model = build_model(spec.max_horses, spec.size)
 model.fit(dataset.x, dataset.labels, epochs=10)
 features.save_model(model, spec, "models/sample")   # model.output_names は finish_1〜finish_5
 ```
-
-### 関数ごとに渡すモデル
-| 関数 | 渡すモデル |
-|---|---|
-| `save_model` | 学習した `keras.Model`(上の仕様を満たすもの) |
-| `evaluate` | compile 済みの `keras.Model`。保存したディレクトリからは評価できないので、学習した直後のモデルか、同じ構造を作り直して重みを読み込んだモデルを渡す |
-| `predict_finish_probabilities` | `predict(x)` を持つモデル。保存したディレクトリから読むときは `keras.Sequential([keras.layers.TFSMLayer(model_dir, call_endpoint="serving_default")])`(`predict` は出力の名前→`numpy.ndarray` の辞書を返す)。学習した `keras.Model` もそのまま渡せる(出力の順の `numpy.ndarray` のリストを返す) |
 
 ## 関数
 期間・開催日は `YYYYMMDD` の `int`(例: `20241231`)で、期間は両端を含む。パスは `str` または `pathlib.Path`。このページに書いた条件を満たさないときのエラーは `ValueError`(ファイル・データベースの接続のエラーは、それぞれのライブラリの例外のまま出る)。
