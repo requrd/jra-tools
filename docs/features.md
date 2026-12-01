@@ -2,19 +2,18 @@
 `jra_tools.machine_learning.features` の仕様。jra-tools を import する側が、何を用意し、どの関数をどう呼べば、何が得られるかを書く。
 
 ## 概要
-jra-tools は Python のライブラリで、使う側は自分の Python のコードから `jra_tools.machine_learning.features` の関数を呼ぶ。関数は PostgreSQL のビューを読み、学習・評価・推論の入力を同じ手順で作る。学習した Keras のモデルは、関数が特徴量の仕様と一緒にディレクトリに保存し、推論する側はそのディレクトリから同じ入力を作れる。
+jra-tools は、学習と推論のためのツール(Python のライブラリ)。使う側は jra-tools の関数を使って、データベースのビューから学習データを作り、学習したモデルを保存し、学習結果(どのビューの定義・どの学習期間で学習したか)をモデルと一緒に記録する。推論する側は、保存したモデルのディレクトリから、学習のときと同じ手順で入力を作り、確率を出す。
 
-| 使う側が渡すもの | 関数 | 戻り値 |
-|---|---|---|
-| 特徴量の仕様の YAML ファイルのパス(`str`) | `load_feature_spec` | `FeatureSpec` |
-| `FeatureSpec` | `pin_spec` | 固定した `FeatureSpec` |
-| 固定した `FeatureSpec`、期間(`int`) | `load_dataset` | `TableDataset`(`numpy.ndarray` の学習データ) |
-| `keras.Model`、固定した `FeatureSpec`、ディレクトリのパス | `save_model` | `pathlib.Path`(書いた `feature_spec.yaml`) |
-| モデルのディレクトリのパス | `load_model_feature_spec` | `FeatureSpec` |
-| `FeatureSpec`、開催日(`int`)、推論できるモデル | `predict_finish_probabilities` | `list[tuple[str, float, float, float]]` |
-| `FeatureSpec`、期間(`int`)、compile した `keras.Model` | `evaluate` | `tuple[pandas.DataFrame, pandas.DataFrame]` |
-
-jra-tools は、モデルを作らず、データベースに書かない。モデルの構造と学習、推論の結果・評価の記録をデータベースに書くことは、使う側が行う。
+| 関数 | 引数 | 応答の型 | 内容 |
+|---|---|---|---|
+| `load_feature_spec` | `path: str \| Path` | `FeatureSpec` | 特徴量の仕様の YAML ファイルを読む |
+| `pin_spec` | `spec: FeatureSpec` | `FeatureSpec` | 仕様を固定する(入力のビューの定義のハッシュと、カテゴリの番号を入れる) |
+| `load_dataset` | `spec: FeatureSpec`、`start: int`、`end: int`、`labels: str`、`cache_dir: str \| Path \| None` | `TableDataset` | 期間の学習データ(`numpy.ndarray`)を作る |
+| `save_model` | `model: keras.Model`、`spec: FeatureSpec`、`model_dir: str \| Path` | `pathlib.Path` | モデルと固定した仕様をディレクトリに保存する。書いた `feature_spec.yaml` のパスを返す |
+| `evaluate` | `spec: FeatureSpec`、`start: int`、`end: int`、`model: keras.Model`、`labels: str`、`cache_dir: str \| Path \| None` | `tuple[pandas.DataFrame, pandas.DataFrame]` | 評価期間の出走馬ごとの1〜5着の確率と、loss・指標 |
+| `load_model_feature_spec` | `model_dir: str \| Path` | `FeatureSpec` | 保存したモデルのディレクトリから仕様を読む |
+| `load_input` | `spec: FeatureSpec`、`ymd: int` | `InputDataset` | 開催日の推論の入力を作る |
+| `predict_finish_probabilities` | `spec: FeatureSpec`、`ymd: int`、`model` | `list[tuple[str, float, float, float]]` | 開催日の出走馬ごとの1〜3着の確率 |
 
 ```python
 from jra_tools.machine_learning import features
@@ -26,12 +25,12 @@ features.save_model(model, spec, "models/sample")
 ```
 
 ## 準備
-開発を始める前に、次のものを用意する。jra-tools はデータベースにビュー・テーブルを作らないので、データベースは定義とデータがそろったものを使う。
+開発を始める前に、次のものを用意する。この節の関数はデータベースのビュー・テーブルを読むが作らないので、データベースは定義とデータがそろったものを使う。
 
 | 用意するもの | 置く場所 | 具体的に |
 |---|---|---|
 | Python の環境 | 使う側の開発環境 | Python 3.13 以上に `pip install "jra-tools[postgres]"`(TensorFlow・pandas・psycopg も入る) |
-| データベース | 使う側から接続できる場所 | PostgreSQL(17 で確かめている)。空のデータベースでは動かない。[データベースに要るもの](#データベースに要るもの)のビュー・テーブルが定義され、データが入っているデータベース |
+| データベース | 使う側から接続できる場所 | RDB(今は PostgreSQL 17 で動かしている)。空のデータベースでは動かない。[データベースに要るもの](#データベースに要るもの)のビュー・テーブルが定義され、データが入っているデータベース |
 | データベースのロール | データベース | [データベースに要るもの](#データベースに要るもの)を読める(スキーマの USAGE とビュー・テーブルの SELECT がある)ロール。書く権限は要らない。`pin_spec` は、`model`・`features`・`sandbox` のうちデータベースにあるスキーマすべての USAGE が要る(引く先は引数 `category_sources` で絞れる) |
 | 接続先 | 使う側のプロセスの環境変数 `DB` | SQLAlchemy の URL(`str`)。例: `postgresql+psycopg://<ロール>:<パスワード>@<ホスト>:5432/<データベース名>`。関数は呼ばれるたびにこの接続先を使う(使う側は engine を作らない) |
 | 特徴量の仕様の YAML ファイル | 使う側のリポジトリ | [特徴量の仕様の YAML ファイル](#特徴量の仕様の-yaml-ファイル) |
@@ -40,7 +39,7 @@ features.save_model(model, spec, "models/sample")
 sazanami では、データベースは分析用の Postgres(home lab)で、ビュー・テーブルの定義は sazanami-batch の `schemas/` にあり、データは毎日の取り込みで入っている。
 
 ## データベースに要るもの
-関数が読むビュー・テーブル。jra-tools はどれも作らないので、使う側が定義してデータを入れておく。どれもビューでもテーブルでもよい。名前は `スキーマ名.ビュー名` の形の文字列で指定し、大文字・小文字を含めてデータベースの名前と一致させる(関数は名前を引用符で囲んで使う)。
+関数が読むビュー・テーブル。関数はどれも作らないので、使う側が定義してデータを入れておく。どれもビューでもテーブルでもよい。名前は `スキーマ名.ビュー名` の形の文字列で指定し、大文字・小文字を含めてデータベースの名前と一致させる(関数は名前を引用符で囲んで使う)。
 
 | ビュー・テーブル | 名前 | 読む関数 |
 |---|---|---|
@@ -52,7 +51,7 @@ sazanami では、データベースは分析用の Postgres(home lab)で、ビ�
 ### 入力のビュー
 1行が1頭の出走。
 
-| 列名 | PostgreSQL の型 | 内容 |
+| 列名 | 型(PostgreSQL の場合) | 内容 |
 |---|---|---|
 | `racehorsekey` | `text` | 出走馬のキー |
 | `racekey` | `text` | レースのキー |
@@ -67,7 +66,7 @@ sazanami では、データベースは分析用の Postgres(home lab)で、ビ�
 ### ラベルのビュー
 1行が1頭の確定した成績。
 
-| 列名 | PostgreSQL の型 | 内容 |
+| 列名 | 型(PostgreSQL の場合) | 内容 |
 |---|---|---|
 | `racehorsekey` | `text` | 出走馬のキー(入力のビューと同じ値) |
 | `finish_order` | 整数(`integer` など) | 着順 |
@@ -77,7 +76,7 @@ sazanami では、データベースは分析用の Postgres(home lab)で、ビ�
 ### カテゴリの対応表
 `encode: category` の列のコードを、one-hot の番号にする対応表。
 
-| 列名 | PostgreSQL の型 | 内容 |
+| 列名 | 型(PostgreSQL の場合) | 内容 |
 |---|---|---|
 | `item` | `text` | 項目名。入力のビューの列名と同じ |
 | `code` | `text` | コード |
@@ -87,7 +86,7 @@ sazanami では、データベースは分析用の Postgres(home lab)で、ビ�
 - 入力のビューの列名が項目名と違うときは、ビューで別名を付ける(例: `waku as wakuban`)
 
 ### レース
-| 列名 | PostgreSQL の型 | 内容 |
+| 列名 | 型(PostgreSQL の場合) | 内容 |
 |---|---|---|
 | `race_date` | `date` | 開催日 |
 | `year_complete` | `boolean` | その年の成績がそろって締めたら真 |
@@ -148,17 +147,6 @@ groups:
 ## 関数
 期間・開催日は `YYYYMMDD` の `int`(例: `20241231`)で、期間は両端を含む。パスは `str` または `pathlib.Path`。このページに書いた条件を満たさないときのエラーは `ValueError`(ファイル・データベースの接続のエラーは、それぞれのライブラリの例外のまま出る)。
 
-| 場面 | 関数 | 戻り値 |
-|---|---|---|
-| 仕様を読む | `load_feature_spec(path)` | `FeatureSpec` |
-| 学習の前 | `pin_spec(spec, category_sources=(...))` | `FeatureSpec`(固定した仕様) |
-| 学習 | `load_dataset(spec, start, end, labels="features.labels_v2", cache_dir=None)` | `TableDataset` |
-| 学習のあと | `save_model(model, spec, model_dir)` | `pathlib.Path`(書いた `feature_spec.yaml`) |
-| 評価 | `evaluate(spec, start, end, model, labels="features.labels_v2", cache_dir=None)` | `tuple[pandas.DataFrame, pandas.DataFrame]` |
-| 推論 | `load_model_feature_spec(model_dir)` | `FeatureSpec` |
-| 推論 | `predict_finish_probabilities(spec, ymd, model)` | `list[tuple[str, float, float, float]]` |
-| 推論の入力を作る | `load_input(spec, ymd)` | `InputDataset` |
-
 ### pin_spec
 `FeatureSpec` を固定する。入力のビューの今の定義のハッシュを `view_digest` に、カテゴリの対応表のコード→番号を `categories` に入れた新しい `FeatureSpec` を返す。ファイルには書かない。
 
@@ -202,7 +190,7 @@ groups:
 | `value` | `float` | 値 |
 
 ### load_model_feature_spec と predict_finish_probabilities
-推論する側は、モデルのディレクトリから `FeatureSpec` を読み、開催日の入力を作って確率を出す。jra-tools はモデル本体を読み込まないので、モデルは使う側が読む。
+推論する側は、モデルのディレクトリから `FeatureSpec` を読み、開催日の入力を作って確率を出す。`load_model_feature_spec` はモデル本体を読み込まないので、モデルは使う側が読む。
 
 ```python
 import keras

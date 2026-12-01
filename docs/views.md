@@ -2,15 +2,15 @@
 `jra_tools.views` の仕様。jra-tools を import する側が、何を用意し、どの関数をどう呼べば、データベースがどうなるかを書く。
 
 ## 概要
-jra-tools は、ビュー・関数の定義(SQL)を持たない。使う側が定義のディレクトリ(`views.yaml` と SQL ファイル)を自分のリポジトリに置き、自分の Python のコードから `jra_tools.views` の関数を呼ぶ。`apply_views` は、定義が前回の反映から変わっていれば、PostgreSQL のビュー・関数を作り直し、スキーマごとに読めるロールに権限を付け、反映した定義のハッシュを `meta.view_version` テーブルに記録する。
+jra-tools は、ビューの定義をデータベースに反映するためのツール(Python のライブラリ)。使う側は、ビュー・関数の定義(SQL)と読めるロールを定義のディレクトリに書き、jra-tools の関数を使ってデータベースに反映する。`apply_views` は、定義が前回の反映から変わっていればビュー・関数を作り直し、スキーマごとに読めるロールに権限を付け、反映した定義のハッシュを `meta.view_version` テーブルに記録する。
 
-| 使う側が渡すもの | 関数 | 戻り値 | データベースがどうなるか |
+| 関数 | 引数 | 応答の型 | 内容 |
 |---|---|---|---|
-| 定義のディレクトリのパス(`str`) | `load_view_set` | `ViewSet` | 変わらない |
-| `sqlalchemy.Engine`、`ViewSet`、`ApplyOptions` | `apply_views` | `bool`(反映したら `True`) | ビュー・関数が定義のとおりになり、読み取り権限が付き、`meta.view_version` に1行足される |
-| `sqlalchemy.Engine`、`ViewSet` | `replace_views` | `None` | ビュー・関数が定義のとおりになる。記録しない、権限を付けない |
-| `sqlalchemy.Engine`、`ViewSet` | `run_view_tests` | `list[TestFailure]` | 変わらない |
-| `sqlalchemy.Connection`、スキーマ名(`str`)、ロール名のシーケンス | `grant_readers` | `None` | そのスキーマに、`readers` と同じ形で読み取り権限が付く |
+| `load_view_set` | `directory: str \| Path` | `ViewSet` | 定義のディレクトリを読む。データベースには接続しない |
+| `apply_views` | `engine: sqlalchemy.Engine`、`view_set: ViewSet`、`options: ApplyOptions` | `bool` | 定義が変わっていれば反映し、`True` を返す。ビュー・関数が定義のとおりになり、読み取り権限が付き、`meta.view_version` に1行足される |
+| `replace_views` | `engine: sqlalchemy.Engine`、`view_set: ViewSet`、`options: ApplyOptions` | `None` | 毎回反映する。記録しない、権限を付けない(試作のビュー向け) |
+| `run_view_tests` | `engine: sqlalchemy.Engine`、`view_set: ViewSet` | `list[TestFailure]` | 定義のディレクトリのテストを実行し、失敗したテストを返す。データベースは変わらない |
+| `grant_readers` | `conn: sqlalchemy.Connection`、`schema: str`、`readers: Sequence[str]` | `None` | 指定したスキーマに、`readers` と同じ形で読み取り権限を付ける |
 
 ```python
 from sqlalchemy import create_engine
@@ -28,7 +28,7 @@ failures = run_view_tests(engine, view_set)   # 空のリストならすべて�
 | 用意するもの | 置く場所 | 具体的に |
 |---|---|---|
 | Python の環境 | 使う側の開発環境 | Python 3.13 以上に `pip install "jra-tools[postgres]"`(SQLAlchemy・psycopg も入る) |
-| データベース | 使う側から接続できる場所 | PostgreSQL(17 で確かめている)。[データベースに要るもの](#データベースに要るもの)があるデータベース |
+| データベース | 使う側から接続できる場所 | RDB(今は PostgreSQL 17 で動かしている)。[データベースに要るもの](#データベースに要るもの)があるデータベース |
 | データベースのロール | データベース | 管理するスキーマの持ち主(ビュー・関数を作り直し、権限を付け外すため)。スキーマがまだなければ、データベースの `CREATE` 権限。`meta.view_version` の SELECT・INSERT 権限 |
 | 接続 | 使う側のコード | `sqlalchemy.Engine`。使う側が `sqlalchemy.create_engine` で作り、関数に渡す(環境変数は読まない) |
 | 定義のディレクトリ | 使う側のリポジトリ | `views.yaml` と SQL ファイル([定義のディレクトリ](#定義のディレクトリ)) |
@@ -38,8 +38,8 @@ sazanami では、データベースは分析用の Postgres(home lab)で、定�
 ## データベースに要るもの
 | もの | 要る関数 | 具体的に |
 |---|---|---|
-| ビューが読むテーブル | すべての関数 | ビューの SQL が読むテーブル(sazanami では `staging` のテーブル)。jra-tools は作らない。テーブルの列とビューの SQL が合わないと、反映はエラーになる |
-| `meta.view_version` テーブル | `apply_views` | 反映した定義のハッシュを記録するテーブル。jra-tools は作らないので、使う側が下の SQL で先に作る |
+| ビューが読むテーブル | すべての関数 | ビューの SQL が読むテーブル(sazanami では `staging` のテーブル)。関数は作らない。テーブルの列とビューの SQL が合わないと、反映はエラーになる |
+| `meta.view_version` テーブル | `apply_views` | 反映した定義のハッシュを記録するテーブル。関数は作らないので、使う側が下の SQL で先に作る |
 | `readers` に書いたロール | `apply_views`・`grant_readers` | データベースにないロールを書くと、反映は `ValueError` になる |
 
 ```sql
@@ -85,7 +85,7 @@ readers:
 - 管理するスキーマに、使う側のテーブル(推論の結果など)を置いてもよい。関数は、テーブル・マテリアライズドビュー・拡張機能のものに触らない
 
 ## 関数
-エラーは、このページに書いた条件を満たさないときは `ValueError`(`meta.view_version` がないときは `ViewVersionTableMissing`)。PostgreSQL が返すエラー(SQL の誤り、権限がないなど)は `sqlalchemy.exc.DBAPIError` のまま出る。
+エラーは、このページに書いた条件を満たさないときは `ValueError`(`meta.view_version` がないときは `ViewVersionTableMissing`)。データベースが返すエラー(SQL の誤り、権限がないなど)は `sqlalchemy.exc.DBAPIError` のまま出る。
 
 ### load_view_set
 `load_view_set(directory: str | pathlib.Path) -> ViewSet`。定義のディレクトリを読み、`ViewSet`(定義一式。`schemas`・`views`・`tests`・`digest`(定義のハッシュ `str`)・`readers` を持つ dataclass)を返す。データベースには接続しない。
@@ -104,7 +104,7 @@ readers:
 |---|---|---|---|
 | `readers` | `tuple[str, ...]` | `()` | `views.yaml` に `readers` がないとき、すべての管理するスキーマに付けるロール。両方あれば `ValueError` |
 | `label` | `str` | `""` | `meta.view_version.label` に入れる文字列(反映したイメージのタグなど) |
-| `lock_timeout` | `str` | `"10s"` | ロックを待つ上限(PostgreSQL の書式) |
+| `lock_timeout` | `str` | `"10s"` | ロックを待つ上限(PostgreSQL の `lock_timeout` の書式) |
 | `retries` | `int` | `5` | 上限を過ぎたときにやり直す回数 |
 | `retry_wait` | `float` | `5.0` | やり直すまでの秒数 |
 
