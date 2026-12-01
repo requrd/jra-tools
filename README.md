@@ -17,7 +17,7 @@ jra-tools が持たないものと、それを持つ場所は次のとおり。
 |---|---|
 | ビューの定義(SQL) | sazanami-batch の `schemas/`(model・features など)、jupyter の `schemas/`(sandbox) |
 | JRDB のコードの値と意味 | 分析用の Postgres の seeds と `code_categories`(定義は sazanami-batch) |
-| モデルの構造と学習の手順 | jupyter の `model_creator.py` とノートブック。jra-tools は[モデルの仕様](https://github.com/requrd/jra-tools/blob/master/docs/features.md#モデルの仕様)(入力の形・出力の数と順・出力の名前)を求める |
+| モデルの構造と学習の手順 | jupyter の `model_creator.py` とノートブック。jra-tools は[モデルの仕様](https://github.com/requrd/jra-tools/blob/master/docs/features.md#モデル)(入力の形・出力の数と順・出力の名前)を求める |
 | モデルを推論に読み込むこと | sazanami-batch(`TFSMLayer`) |
 | DB に書くこと | 推論の結果は sazanami-batch、試作の記録は jupyter の `lab.py` |
 | 買い方・回収率の集計 | 使う側のビュー |
