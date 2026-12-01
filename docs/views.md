@@ -6,7 +6,7 @@ jra-tools は、ビュー・関数の定義(SQL)を持たない。使う側が�
 
 | 使う側が用意するもの | 使う側が呼ぶ関数 | DB がどうなるか |
 |---|---|---|
-| 定義のフォルダ、反映を記録する表 | `load_view_set`・`apply_views` | ビュー・関数が定義のとおりになり、読み取り権限が付き、反映が記録される |
+| 定義のフォルダ、`meta.view_version` | `load_view_set`・`apply_views` | ビュー・関数が定義のとおりになり、読み取り権限が付き、反映が記録される |
 | 定義のフォルダ(試作用) | `load_view_set`・`replace_views` | ビュー・関数が定義のとおりになる。記録しない、権限を付けない |
 | 定義のフォルダのテスト | `run_view_tests` | 何も変えない。失敗したテストを返す |
 | 管理するスキーマの外のスキーマとロール | `grant_readers` | そのスキーマに、反映と同じ形で読み取り権限が付く |
@@ -21,8 +21,40 @@ apply_views(engine, view_set, ApplyOptions(label="sha-1a2b3c4"))   # 変わっ�
 failures = run_view_tests(engine, view_set)                        # 空ならすべて通った
 ```
 
-## 使う側が用意するもの
-### 定義のフォルダ
+## 準備
+開発を始める前に、次のものを用意する。DB は、ビューが読む表とデータが入っていれば、スキーマ・ビューが空でもよい(ビュー・関数・管理するスキーマは jra-tools の関数が作る)。
+
+| 用意するもの | 置く場所 | 具体的に |
+|---|---|---|
+| Python の環境 | 使う側の開発環境 | Python 3.13 以上に `pip install "jra-tools[postgres]"`(Postgres のドライバも入る) |
+| DB | 使う側から接続できる場所 | PostgreSQL(17 で確かめている)。[DB に要るもの](#db-に要るもの)がある DB |
+| DB のロール | DB | 管理するスキーマの持ち主(ビュー・関数を作り直し、権限を付け外すため)。スキーマがまだなければ、DB にスキーマを作る権限(`CREATE`)。`meta.view_version` を読み書きする権限 |
+| 接続 | 使う側のコード | 使う側が SQLAlchemy の engine を作り、関数に渡す(`create_engine("postgresql+psycopg://<ロール>:<パスワード>@<ホスト>:5432/<DB名>")`) |
+| 定義のフォルダ | 使う側のリポジトリ | `views.yaml` と SQL のファイル([定義のフォルダ](#定義のフォルダ)) |
+
+sazanami では、DB は分析用の Postgres(home lab)で、定義のフォルダは sazanami-batch の `schemas/`、試作の定義のフォルダは jupyter の `schemas/`。
+
+## DB に要るもの
+| もの | 要る関数 | 具体的に |
+|---|---|---|
+| ビューが読む表 | すべての関数 | ビューの SQL が読む表(sazanami では `staging` の表)。jra-tools は作らない。表の列とビューの SQL が合わないと、反映はエラーになる |
+| `meta.view_version` | `apply_views` | 反映した定義のハッシュを記録する表。jra-tools は作らないので、使う側が下の SQL で先に作る(`meta` スキーマも) |
+| `readers` に書いたロール | `apply_views`・`grant_readers` | DB にないロールを書くと、反映はエラーになる |
+
+```sql
+create schema meta;
+create table meta.view_version (
+    digest text not null,
+    applied_at timestamptz not null default now(),
+    label text not null default ''
+);
+```
+
+- `meta.view_version` がないと、`apply_views` は `ViewVersionTableMissing` のエラーになる
+- `label` には、`ApplyOptions.label` に渡した文字列(反映したイメージのタグなど)が入る
+- `replace_views` は `meta.view_version` を使わない。かわりに、管理するスキーマが DB にあることが要る(作らない)
+
+## 定義のフォルダ
 ```
 schemas/
   views.yaml               管理するスキーマ・関数のファイル・作る順のビューの一覧・読めるロール
@@ -53,23 +85,6 @@ readers:                     # 省略できる
 
 - ビューの SQL は SELECT 文を1つ書く。`create view` は jra-tools が付ける
 - 管理するスキーマに、使う側の表(推論の結果など)を置いてもよい。jra-tools の関数は、表・マテリアライズドビュー・拡張機能のものに触らない
-
-### 反映を記録する表
-`apply_views` は、反映した定義のハッシュを `meta.view_version` に記録する。jra-tools の関数はこの表を作らないので、使う側が先に作る。
-
-```sql
-create table meta.view_version (
-    digest text not null,
-    applied_at timestamptz not null default now(),
-    label text not null default ''
-);
-```
-
-- 表がないと、`apply_views` は `ViewVersionTableMissing` のエラーになる
-- `label` には、`ApplyOptions.label` に渡した文字列(反映したイメージのタグなど)が入る
-
-### 反映するロール
-`apply_views` に渡す engine のロールは、管理するスキーマの持ち主にする(ビュー・関数を作り直し、権限を付け外すため)。スキーマがなければ jra-tools の関数が作るので、DB にスキーマを作る権限も要る。
 
 ## 関数
 ### apply_views

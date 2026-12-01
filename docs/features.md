@@ -23,9 +23,29 @@ model.fit(dataset.x, dataset.labels)                  # 使う側のKerasのモ�
 features.save_model(model, spec, "models/sample")
 ```
 
-## 使う側が用意するもの
-### 接続先
-環境変数 `DB` に、分析用の Postgres の接続文字列(SQLAlchemy の URL。例: `postgresql+psycopg://user:pass@host:5432/sazanami`)を入れる。関数は呼ばれるたびにこの接続先を使う。使う側は engine を作らない。ドライバは `pip install "jra-tools[postgres]"` で入る。
+## 準備
+開発を始める前に、次のものを用意する。jra-tools は DB にビュー・表を作らないので、DB は定義とデータがそろったものを使う。
+
+| 用意するもの | 置く場所 | 具体的に |
+|---|---|---|
+| Python の環境 | 使う側の開発環境 | Python 3.13 以上に `pip install "jra-tools[postgres]"`(TensorFlow・pandas・Postgres のドライバも入る) |
+| DB | 使う側から接続できる場所 | PostgreSQL(17 で確かめている)。空の DB では動かない。[DB に要るもの](#db-に要るもの)の表・ビューが定義され、データが入っている DB |
+| DB のロール | DB | [DB に要るもの](#db-に要るもの)を読める(スキーマの使用権と SELECT がある)ロール。DB に書く権限は要らない。`pin_spec` は、`model`・`features`・`sandbox` のうち DB にあるスキーマすべての使用権が要る(引く先は引数 `category_sources` で絞れる) |
+| 接続先 | 使う側のプロセスの環境変数 `DB` | SQLAlchemy の URL。例: `postgresql+psycopg://<ロール>:<パスワード>@<ホスト>:5432/<DB名>`。関数は呼ばれるたびにこの接続先を使う(使う側は engine を作らない) |
+| 特徴量の仕様のファイル | 使う側のリポジトリ | YAML のファイル([特徴量の仕様のファイル](#特徴量の仕様のファイル)) |
+| モデル | 使う側のコード | Keras のモデル([モデル](#モデル)) |
+
+sazanami では、DB は分析用の Postgres(home lab)で、表・ビューの定義は sazanami-batch の `schemas/` にあり、データは毎日の取り込みで入っている。
+
+## DB に要るもの
+関数が読む表・ビュー。jra-tools はどれも作らないので、使う側が定義してデータを入れておく。ビューでも表でもよい。
+
+| 表・ビュー | 読む関数 | 列 |
+|---|---|---|
+| 入力のビュー(名前は仕様の `source`。例: `features.entries_v2`) | すべての関数 | [入力のビュー](#入力のビュー) |
+| ラベルのビュー(既定は `features.labels_v2`) | `load_dataset`・`evaluate` | [ラベルのビュー](#ラベルのビュー) |
+| カテゴリの対応表(`model.code_categories`・`features.code_categories`・`sandbox.code_categories` のうち、あるもの) | `pin_spec`(仕様に `category` の列があるとき) | [カテゴリの対応表](#カテゴリの対応表) |
+| `model.races` | `evaluate` | `race_date`(date)・`year_complete`(boolean。その年の成績がそろって締めたら真) |
 
 ### 入力のビュー
 特徴量を1頭1行で返すビュー(表でもよい)。名前は特徴量の仕様の `source` に書く。
@@ -62,7 +82,7 @@ features.save_model(model, spec, "models/sample")
 - 特徴量の列の名前(仕様の `source`)を `item` として引く。列の名前が項目の名前と違うときは、ビューで別名を付ける(例: `waku as wakuban`)
 - 項目がどの表にもないとき、2つ以上の表にあるときは、`pin_spec` でエラーになる
 
-### 特徴量の仕様のファイル
+## 特徴量の仕様のファイル
 どのビューのどの列を、どう変換して入力にするかを書く YAML のファイル。使う側のリポジトリに置く。
 
 ```yaml
@@ -102,7 +122,7 @@ groups:
 | `groups[].features[].categories` | `pin_spec` | `category` の列のコード→番号 |
 | `output_names` | `save_model` | モデルの出力の名前(1着→5着の順) |
 
-### モデル
+## モデル
 使う側が Keras で作り、学習する。jra-tools の関数に渡すモデルは、次を満たす。
 
 | 項目 | 仕様 |
