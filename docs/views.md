@@ -28,7 +28,7 @@ failures = run_view_tests(engine, view_set)   # 空のリストならすべて�
 | 用意するもの | 置く場所 | 具体的に |
 |---|---|---|
 | Python の環境 | 使う側の開発環境 | Python 3.13 以上に `pip install "jra-tools[postgres]"`(SQLAlchemy・psycopg も入る) |
-| データベース | 使う側から接続できる場所 | RDB(今は PostgreSQL 17 で動かしている)。[データベースに要るもの](#データベースに要るもの)があるデータベース |
+| データベース | 使う側から接続できる場所 | RDB(今は PostgreSQL 17 で動かしている)。ビューが読むテーブルとデータがあり、[データベースに要るもの](#データベースに要るもの)を作ったデータベース。ビュー・関数は空でよい |
 | データベースのロール | データベース | 管理するスキーマの持ち主(ビュー・関数を作り直し、権限を付け外すため)。スキーマがまだなければ、データベースの `CREATE` 権限。`meta.view_version` の SELECT・INSERT 権限 |
 | 接続 | 使う側のコード | `sqlalchemy.Engine`。使う側が `sqlalchemy.create_engine` で作り、関数に渡す(環境変数は読まない) |
 | 定義のディレクトリ | 使う側のリポジトリ | `views.yaml` と SQL ファイル([定義のディレクトリ](#定義のディレクトリ)) |
@@ -36,23 +36,37 @@ failures = run_view_tests(engine, view_set)   # 空のリストならすべて�
 sazanami では、データベースは分析用の Postgres(home lab)で、定義のディレクトリは sazanami-batch の `schemas/`、試作の定義のディレクトリは jupyter の `schemas/`。
 
 ## データベースに要るもの
-| もの | 要る関数 | 具体的に |
-|---|---|---|
-| ビューが読むテーブル | すべての関数 | ビューの SQL が読むテーブル(sazanami では `staging` のテーブル)。関数は作らない。テーブルの列とビューの SQL が合わないと、反映はエラーになる |
-| `meta.view_version` テーブル | `apply_views` | 反映した定義のハッシュを記録するテーブル。関数は作らないので、使う側が下の SQL で先に作る |
-| `readers` に書いたロール | `apply_views`・`grant_readers` | データベースにないロールを書くと、反映は `ValueError` になる |
+使う側は、関数を呼ぶ前に、次のテーブル・スキーマ・ロールをデータベースに作っておく。関数はどれも作らない(管理するスキーマは、`apply_views` がなければ作る)。
+
+| 種類 | 名前 | 要る関数 | 作り方 |
+|---|---|---|---|
+| テーブル | 固定。`meta.view_version` | `apply_views` | [反映の記録のテーブル](#反映の記録のテーブル)の SQL で作る |
+| テーブル | 任意。ビューの SQL が読むテーブル(sazanami では `staging` のテーブル) | `apply_views`・`replace_views` | 使う側が作り、データを入れる。列がビューの SQL と合わないと、反映は `DBAPIError` になる |
+| スキーマ | 任意。`views.yaml` の `schemas` に書いた名前 | `replace_views` | `create schema <スキーマ名>`。`apply_views` はなければ作るので不要 |
+| ロール | 任意。`views.yaml` の `readers` に書いた名前 | `apply_views`・`grant_readers` | `create role <ロール名>`。データベースにないと、反映は `ValueError` になる |
+
+sazanami では、4つとも sazanami-batch(`meta.view_version`・`staging` のテーブル)と home-k3s-observability(ロール)が作っている。
+
+### 反映の記録のテーブル
+`apply_views` が反映のたびに1行を足すテーブル。名前は `meta.view_version` で固定。1行が1回の反映。
+
+| 列名 | 型(PostgreSQL の場合) | NULL | 既定値 | 内容 |
+|---|---|---|---|---|
+| `digest` | `text` | 不可 | なし | 反映した定義のハッシュ(`ViewSet.digest`) |
+| `applied_at` | `timestamptz` | 不可 | `now()` | 反映した時刻 |
+| `label` | `text` | 不可 | `''` | `ApplyOptions.label` に渡した文字列 |
 
 ```sql
 create schema meta;
 create table meta.view_version (
-    digest text not null,                          -- 定義のハッシュ
-    applied_at timestamptz not null default now(), -- 反映した時刻
-    label text not null default ''                 -- ApplyOptions.label
+    digest text not null,
+    applied_at timestamptz not null default now(),
+    label text not null default ''
 );
 ```
 
-- `meta.view_version` がないと、`apply_views` は `ViewVersionTableMissing`(`RuntimeError` のサブクラス)になる
-- `replace_views` は `meta.view_version` を使わない。かわりに、管理するスキーマがデータベースにあることが要る(作らない)
+- `apply_views` は、`applied_at` が最も新しい行の `digest` と今の定義のハッシュを比べ、同じなら何もしない
+- テーブルがないと、`apply_views` は `ViewVersionTableMissing`(`RuntimeError` のサブクラス)になる。`replace_views` はこのテーブルを使わない
 
 ## 定義のディレクトリ
 ```

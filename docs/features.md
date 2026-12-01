@@ -39,9 +39,9 @@ features.save_model(model, spec, "models/sample")
 sazanami では、データベースは分析用の Postgres(home lab)で、ビュー・テーブルの定義は sazanami-batch の `schemas/` にあり、データは毎日の取り込みで入っている。
 
 ## データベースに要るもの
-使う側は、関数が読む次の4つをデータベースに作り、データを入れておく。関数はどれも作らない。どれもビューでもテーブルでもよい。ここに書いた列のほかに列があってもよい。
+使う側は、関数が読む次の4つのビュー(またはテーブル)をデータベースに作り、データを入れておく。関数はどれも作らない。どれもビューでもテーブルでもよい。ここに書いた列のほかに列があってもよい。
 
-| もの | 名前 | 1行の単位 | 読む関数 |
+| ビュー・テーブル | 名前 | 1行の単位 | 読む関数 |
 |---|---|---|---|
 | [入力のビュー](#入力のビュー) | 任意。特徴量の仕様の `source` に書く(例: `features.entries_v2`) | 出走馬 | すべての関数 |
 | [ラベルのビュー](#ラベルのビュー) | 任意。関数の引数 `labels` で渡す(省略すると `features.labels_v2`) | 出走馬 | `load_dataset`・`evaluate` |
@@ -161,15 +161,47 @@ groups:
 | `output_names` | 文字列のリスト(5つ) | `save_model` | モデルの出力の名前(1着→5着の順) |
 
 ## モデル
-使う側が Keras で作り、学習する。関数に渡すモデルは、次を満たす。
+使う側は、次の仕様を満たす Keras のモデル(`keras.Model`)を実装する。中の層の構造は自由。jra-tools はモデルを作らず、使う側から受け取ったモデルを保存・評価・推論に使う。
 
-| 項目 | 仕様 |
+### 満たす仕様
+| 項目 | 仕様 | 実装のしかた |
+|---|---|---|
+| 入力 | 1つ。形は `(None, max_horses, 次元)`、dtype は `float32` | `keras.Input(shape=(spec.max_horses, spec.size))`。`spec` は `pin_spec` で固定した `FeatureSpec` |
+| 出力 | 5つのリスト。順に1着・2着・3着・4着・5着。それぞれ形は `(None, max_horses)` で、各レースの馬番の位置の確率(合計1) | 出力ごとに最後の層を `softmax` にし、`keras.Model(inputs, [1着, 2着, 3着, 4着, 5着])` の順に渡す |
+| 出力の名前 | 5つとも違う名前 | 最後の層に `name` を付ける(付けなければ Keras が `activation_4` などを付ける)。`model.output_names` がこの名前になり、`save_model` が `feature_spec.yaml` の `output_names` に書き込む。推論はこの名前で出力を引く |
+| 学習 | `TableDataset.labels`(1着→5着の順の5つ)を正解にする | `model.fit(dataset.x, dataset.labels)`。損失は出力ごとに指定する(例: `categorical_crossentropy`) |
+| compile | `evaluate` に渡すモデルは compile 済み。指標は出力ごとに指定する | `model.compile(loss=..., optimizer=..., metrics=["accuracy"] * 5)` |
+
+### 実装例
+```python
+import keras
+
+def build_model(max_horses: int, size: int) -> keras.Model:
+    inputs = keras.Input(shape=(max_horses, size))
+    h = keras.layers.Conv1D(64, 1, activation="relu")(inputs)   # 馬番の位置ごとに同じ重みをかける
+    outputs = [
+        keras.layers.Activation("softmax", name=f"finish_{order}")(
+            keras.layers.Flatten()(keras.layers.Conv1D(1, 1)(h))
+        )
+        for order in range(1, 6)                                # 1着→5着
+    ]
+    model = keras.Model(inputs, outputs)
+    model.compile(loss="categorical_crossentropy", optimizer="sgd", metrics=["accuracy"] * 5)
+    return model
+
+spec = features.pin_spec(features.load_feature_spec("spec.yaml"))
+dataset = features.load_dataset(spec, 20180101, 20241231)
+model = build_model(spec.max_horses, spec.size)
+model.fit(dataset.x, dataset.labels, epochs=10)
+features.save_model(model, spec, "models/sample")   # model.output_names は finish_1〜finish_5
+```
+
+### 関数ごとに渡すモデル
+| 関数 | 渡すモデル |
 |---|---|
-| 入力 | 1つ。形は `(None, max_horses, 次元)`。次元は固定した `FeatureSpec` の `size`(`int`) |
-| 出力 | 5つ。順に1着〜5着の確率で、それぞれ `(None, max_horses)`。各レースの馬番の位置で合計1(softmax) |
-| 出力の名前 | 5つとも違う名前(`model.output_names`)。`save_model` が `output_names` に書き込み、推論はこの名前で出力を引く |
-| `evaluate` に渡すとき | compile 済みの `keras.Model`。指標の名前は `<出力の名前>_<指標>` で、出力ごとに分ける |
-| `predict_finish_probabilities` に渡すとき | `predict(x)` が、出力の名前→`numpy.ndarray` の辞書か、出力の順の `numpy.ndarray` のリストを返すもの(`keras.Model`、`keras.layers.TFSMLayer` のどちらでもよい) |
+| `save_model` | 学習した `keras.Model`(上の仕様を満たすもの) |
+| `evaluate` | compile 済みの `keras.Model`。保存したディレクトリからは評価できないので、学習した直後のモデルか、同じ構造を作り直して重みを読み込んだモデルを渡す |
+| `predict_finish_probabilities` | `predict(x)` を持つモデル。保存したディレクトリから読むときは `keras.Sequential([keras.layers.TFSMLayer(model_dir, call_endpoint="serving_default")])`(`predict` は出力の名前→`numpy.ndarray` の辞書を返す)。学習した `keras.Model` もそのまま渡せる(出力の順の `numpy.ndarray` のリストを返す) |
 
 ## 関数
 期間・開催日は `YYYYMMDD` の `int`(例: `20241231`)で、期間は両端を含む。パスは `str` または `pathlib.Path`。このページに書いた条件を満たさないときのエラーは `ValueError`(ファイル・データベースの接続のエラーは、それぞれのライブラリの例外のまま出る)。
@@ -224,7 +256,7 @@ import keras
 from jra_tools.machine_learning import features
 
 spec = features.load_model_feature_spec(model_dir)
-model = keras.layers.TFSMLayer(model_dir, call_endpoint="serving_default")
+model = keras.Sequential([keras.layers.TFSMLayer(model_dir, call_endpoint="serving_default")])
 rows = features.predict_finish_probabilities(spec, 20261206, model)
 ```
 
