@@ -1,5 +1,5 @@
 # 仕様
-jra-toolsが受け取るもの・作るものが満たす約束。全体の流れは[architecture.md](architecture.md)、関数ごとの引数・戻り値はAPIリファレンス(READMEの「APIリファレンス」)にある。手順(どこで学習し、どこに置くか)は使う側のREADME(Jupyter: One-Stone/jupyter、推論: sazanami-batch)にある。
+jra-toolsが受け取るもの・作るものが満たす約束。jra-toolsの機能と実装の構成は[README](../README.md)、関数ごとの引数・戻り値はAPIリファレンス(READMEの「API リファレンス」)を参照。使う側の手順は、学習・評価・本採用がjupyterの[`docs/training.md`](https://github.com/One-Stone/jupyter/blob/master/docs/training.md)、推論とビューの反映のコマンドがsazanami-batchの[`docs/commands.md`](https://github.com/One-Stone/sazanami-batch/blob/master/docs/commands.md)にある。
 
 ## 目次
 1. [特徴量の仕様](#1-特徴量の仕様)
